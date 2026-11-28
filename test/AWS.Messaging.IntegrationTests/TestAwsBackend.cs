@@ -16,7 +16,7 @@ using Amazon.SecurityToken;
 using Amazon.SecurityToken.Model;
 using Amazon.SimpleNotificationService;
 using Amazon.SQS;
-using LocalSqsSnsMessaging;
+using InMemoryAws;
 using Xunit;
 
 namespace AWS.Messaging.IntegrationTests;
@@ -27,7 +27,7 @@ namespace AWS.Messaging.IntegrationTests;
 /// </summary>
 public enum TestAwsBackendMode
 {
-    /// <summary>In-memory LocalSqsSnsMessaging bus (default). No AWS account or containers needed.</summary>
+    /// <summary>In-memory InMemoryAws cloud (default). No AWS account or containers needed.</summary>
     InMemory,
 
     /// <summary>A local <see href="https://github.com/aws/aws-emulator">AWS Emulator</see> container,
@@ -43,7 +43,7 @@ public enum TestAwsBackendMode
 /// Provides the AWS service clients that the integration tests run against, in one of three modes
 /// (selected via the <c>AWS_MESSAGING_TEST_MODE</c> environment variable):
 /// <list type="bullet">
-/// <item><c>local</c> / unset — in-memory LocalSqsSnsMessaging bus; <c>dotnet test</c> needs no AWS account.</item>
+/// <item><c>local</c> / unset — in-memory InMemoryAws cloud; <c>dotnet test</c> needs no AWS account.</item>
 /// <item><c>emulator</c> — a local AWS Emulator container at <c>https://127.0.0.1:9297</c>
 /// (override with <c>AWS_EMULATOR_SERVICE_URL</c>).</item>
 /// <item><c>aws</c> — real AWS resources.</item>
@@ -77,7 +77,7 @@ public sealed class TestAwsBackend
 
     /// <summary>
     /// Why the Lambda integration tests can't run on the current backend, or null when they can.
-    /// They deploy and run real .NET Lambda functions, which needs real AWS: the in-memory bus has no
+    /// They deploy and run real .NET Lambda functions, which needs real AWS: the in-memory cloud has no
     /// Lambda at all, and AWS Emulator implements the Lambda APIs but can only execute Python and
     /// Node.js functions (creating a <c>dotnet8</c> function succeeds, but invoking it fails with
     /// <c>InvalidRuntimeException</c>). Tests are gated on this via
@@ -98,13 +98,13 @@ public sealed class TestAwsBackend
             ? url
             : DefaultEmulatorServiceUrl;
 
-    private readonly InMemoryAwsBus? _bus;
+    private readonly InMemoryAwsCloud? _cloud;
 
     public TestAwsBackend()
     {
         if (Mode == TestAwsBackendMode.InMemory)
         {
-            _bus = new InMemoryAwsBus();
+            _cloud = new InMemoryAwsCloud();
         }
     }
 
@@ -140,21 +140,21 @@ public sealed class TestAwsBackend
 
     public IAmazonSQS CreateSqsClient() => Mode switch
     {
-        TestAwsBackendMode.InMemory => _bus!.CreateSqsClient(),
+        TestAwsBackendMode.InMemory => _cloud!.CreateSqsClient(),
         TestAwsBackendMode.Emulator => new AmazonSQSClient(EmulatorCredentials, ConfigureEmulator(new AmazonSQSConfig())),
         _ => new AmazonSQSClient()
     };
 
     public IAmazonSimpleNotificationService CreateSnsClient() => Mode switch
     {
-        TestAwsBackendMode.InMemory => _bus!.CreateSnsClient(),
+        TestAwsBackendMode.InMemory => _cloud!.CreateSnsClient(),
         TestAwsBackendMode.Emulator => new AmazonSimpleNotificationServiceClient(EmulatorCredentials, ConfigureEmulator(new AmazonSimpleNotificationServiceConfig())),
         _ => new AmazonSimpleNotificationServiceClient()
     };
 
     public IAmazonEventBridge CreateEventBridgeClient() => Mode switch
     {
-        TestAwsBackendMode.InMemory => _bus!.CreateEventBridgeClient(),
+        TestAwsBackendMode.InMemory => _cloud!.CreateEventBridgeClient(),
         TestAwsBackendMode.Emulator => new AmazonEventBridgeClient(EmulatorCredentials, ConfigureEmulator(new AmazonEventBridgeConfig())),
         _ => new AmazonEventBridgeClient()
     };
@@ -196,14 +196,14 @@ public sealed class TestAwsBackend
         new($"{service} is not emulated by the in-memory backend. Set {TestModeEnvironmentVariable}=emulator or aws to run tests that use it.");
 
     /// <summary>
-    /// The AWS account id that resources are created under: the bus's fixed account id
+    /// The AWS account id that resources are created under: the cloud's fixed account id
     /// in in-memory mode, otherwise the caller identity from STS.
     /// </summary>
     public async Task<string> GetAccountIdAsync(CancellationToken cancellationToken = default)
     {
-        if (_bus is not null)
+        if (_cloud is not null)
         {
-            return _bus.CurrentAccountId;
+            return _cloud.CurrentAccountId;
         }
 
         using var stsClient = Mode == TestAwsBackendMode.Emulator

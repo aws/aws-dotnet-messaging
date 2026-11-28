@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   # Runs the test suite in its default mode: integration tests execute against the
-  # in-memory LocalSqsSnsMessaging backend, so no AWS credentials are required.
+  # in-memory InMemoryAws backend, so no AWS credentials are required.
   # Tests that need real AWS resources (e.g. Lambda) are skipped in this mode and
   # covered by the run-ci job below, which runs with AWS_MESSAGING_TEST_MODE=aws.
   run-local-tests:
