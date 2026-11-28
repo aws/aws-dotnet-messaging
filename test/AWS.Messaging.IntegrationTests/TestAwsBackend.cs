@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
-using System.Net;
-using System.Net.Http;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Amazon.CloudWatchLogs;
@@ -11,6 +10,7 @@ using Amazon.EventBridge;
 using Amazon.IdentityManagement;
 using Amazon.Lambda;
 using Amazon.Runtime;
+using Amazon.Runtime.CredentialManagement;
 using Amazon.S3;
 using Amazon.SecurityToken;
 using Amazon.SecurityToken.Model;
@@ -31,8 +31,8 @@ public enum TestAwsBackendMode
     InMemory,
 
     /// <summary>A local <see href="https://github.com/aws/aws-emulator">AWS Emulator</see> container,
-    /// a close approximation of the real AWS APIs. Start it with
-    /// <c>docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml up -d --build --wait</c>.</summary>
+    /// a close approximation of the real AWS APIs. Start it as described in
+    /// <c>test/AWS.Messaging.IntegrationTests/docker-compose.yml</c>.</summary>
     Emulator,
 
     /// <summary>Real AWS resources, using the ambient credential chain.</summary>
@@ -45,27 +45,33 @@ public enum TestAwsBackendMode
 /// <list type="bullet">
 /// <item><c>local</c> / unset — in-memory InMemoryAws cloud; <c>dotnet test</c> needs no AWS account.</item>
 /// <item><c>emulator</c> — a local AWS Emulator container at <c>https://127.0.0.1:9297</c>
-/// (override with <c>AWS_EMULATOR_SERVICE_URL</c>).</item>
+/// (override the port with <c>AWS_EMULATOR_PORT</c>).</item>
 /// <item><c>aws</c> — real AWS resources.</item>
 /// </list>
 /// </summary>
 public sealed class TestAwsBackend
 {
     public const string TestModeEnvironmentVariable = "AWS_MESSAGING_TEST_MODE";
-    public const string EmulatorServiceUrlEnvironmentVariable = "AWS_EMULATOR_SERVICE_URL";
-    public const string DefaultEmulatorServiceUrl = "https://127.0.0.1:9297";
+    public const string EmulatorPortEnvironmentVariable = "AWS_EMULATOR_PORT";
+    public const int DefaultEmulatorPort = 9297;
+
+    /// <summary>
+    /// The environment variable the AWS SDK reads the path of a PEM CA bundle from; when it's
+    /// set, the SDK's HTTP clients trust only the certificates in that file.
+    /// </summary>
+    private const string CABundleEnvironmentVariable = "AWS_CA_BUNDLE";
 
     /// <summary>
     /// The signing region for requests against the emulator. It keeps a single set of resources
-    /// regardless of region, but the AWS SDK requires a region to sign requests.
+    /// regardless of region, and the config file it generates uses us-east-1.
     /// </summary>
     private const string EmulatorRegion = "us-east-1";
 
     /// <summary>
-    /// Dummy credentials for the emulator, which docker-compose.yml starts with request
-    /// authentication off (<c>--auth off</c>), so any key is accepted.
+    /// The credentials the emulator generated for this run. Loading them also points the AWS SDK
+    /// at the emulator's certificate, so every emulator client goes through this first.
     /// </summary>
-    private static readonly AWSCredentials EmulatorCredentials = new BasicAWSCredentials("emulator", "emulator");
+    private static readonly Lazy<AWSCredentials> EmulatorCredentials = new(LoadEmulatorCredentials);
 
     public static TestAwsBackendMode Mode =>
         Environment.GetEnvironmentVariable(TestModeEnvironmentVariable)?.ToLowerInvariant() switch
@@ -91,12 +97,23 @@ public sealed class TestAwsBackend
     };
 
     /// <summary>
-    /// The AWS Emulator service endpoint, overridable via <c>AWS_EMULATOR_SERVICE_URL</c>.
+    /// The port the AWS Emulator listens on, overridable via <c>AWS_EMULATOR_PORT</c>. It must
+    /// match the port docker-compose.yml starts the emulator with (the same variable).
     /// </summary>
-    public static string EmulatorServiceUrl =>
-        Environment.GetEnvironmentVariable(EmulatorServiceUrlEnvironmentVariable) is { Length: > 0 } url
-            ? url
-            : DefaultEmulatorServiceUrl;
+    public static int EmulatorPort =>
+        Environment.GetEnvironmentVariable(EmulatorPortEnvironmentVariable) is { Length: > 0 } port
+            ? int.Parse(port, System.Globalization.CultureInfo.InvariantCulture)
+            : DefaultEmulatorPort;
+
+    public static string EmulatorServiceUrl => $"https://127.0.0.1:{EmulatorPort}";
+
+    /// <summary>
+    /// Where the emulator writes the credentials and certificate it generates on each start.
+    /// docker-compose.yml shares this directory with the container.
+    /// </summary>
+    public static string EmulatorFilesDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".aws", "emulator",
+            EmulatorPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     private readonly InMemoryAwsCloud? _cloud;
 
@@ -112,50 +129,61 @@ public sealed class TestAwsBackend
     {
         config.ServiceURL = EmulatorServiceUrl;
         config.AuthenticationRegion = EmulatorRegion;
-        config.HttpClientFactory = EmulatorHttpClientFactory.Instance;
         return config;
     }
 
     /// <summary>
-    /// Creates HTTP clients that trust the emulator's TLS certificate. The emulator only serves
-    /// HTTPS, with a self-signed certificate that it generates afresh on every start (inside the
-    /// container), so there is no stable CA to install. Instead, certificate errors are ignored
-    /// for loopback endpoints only — the emulator's port is published on 127.0.0.1 — and normal
-    /// validation applies everywhere else.
+    /// Reads the credentials the emulator generated for this run, and makes the AWS SDK trust its
+    /// self-signed certificate by setting <c>AWS_CA_BUNDLE</c> to it (unless it's already set).
+    /// That makes every SDK client in this process trust only the emulator's certificate, which is
+    /// fine in emulator mode, where every client calls the emulator.
     /// </summary>
-    private sealed class EmulatorHttpClientFactory : HttpClientFactory
+    private static AWSCredentials LoadEmulatorCredentials()
     {
-        public static readonly EmulatorHttpClientFactory Instance = new();
+        var directory = EmulatorFilesDirectory;
+        var credentialsFile = Path.Combine(directory, "emulator_credentials");
+        var caFile = Path.Combine(directory, "ca.pem");
+        if (!File.Exists(credentialsFile) || !File.Exists(caFile))
+        {
+            throw new InvalidOperationException(
+                $"AWS Emulator's credentials and certificate weren't found in {directory}. Start it with " +
+                "`docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml up -d --build --wait` " +
+                $"(see that file), and make sure {EmulatorPortEnvironmentVariable} matches the port it uses.");
+        }
 
-        public override HttpClient CreateHttpClient(IClientConfig clientConfig) =>
-            new(new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = (request, _, _, errors) =>
-                    errors == System.Net.Security.SslPolicyErrors.None || IsLoopback(request.RequestUri)
-            });
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(CABundleEnvironmentVariable)))
+        {
+            Environment.SetEnvironmentVariable(CABundleEnvironmentVariable, caFile);
+        }
 
-        private static bool IsLoopback(Uri? uri) =>
-            uri is not null && (uri.IsLoopback || (IPAddress.TryParse(uri.Host, out var ip) && IPAddress.IsLoopback(ip)));
+        var profiles = new SharedCredentialsFile(credentialsFile);
+        if (!profiles.TryGetProfile("default", out var profile) ||
+            !AWSCredentialsFactory.TryGetAWSCredentials(profile, profiles, out var credentials))
+        {
+            throw new InvalidOperationException($"No [default] credentials in {credentialsFile}.");
+        }
+
+        return credentials;
     }
 
     public IAmazonSQS CreateSqsClient() => Mode switch
     {
         TestAwsBackendMode.InMemory => _cloud!.CreateSqsClient(),
-        TestAwsBackendMode.Emulator => new AmazonSQSClient(EmulatorCredentials, ConfigureEmulator(new AmazonSQSConfig())),
+        TestAwsBackendMode.Emulator => new AmazonSQSClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonSQSConfig())),
         _ => new AmazonSQSClient()
     };
 
     public IAmazonSimpleNotificationService CreateSnsClient() => Mode switch
     {
         TestAwsBackendMode.InMemory => _cloud!.CreateSnsClient(),
-        TestAwsBackendMode.Emulator => new AmazonSimpleNotificationServiceClient(EmulatorCredentials, ConfigureEmulator(new AmazonSimpleNotificationServiceConfig())),
+        TestAwsBackendMode.Emulator => new AmazonSimpleNotificationServiceClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonSimpleNotificationServiceConfig())),
         _ => new AmazonSimpleNotificationServiceClient()
     };
 
     public IAmazonEventBridge CreateEventBridgeClient() => Mode switch
     {
         TestAwsBackendMode.InMemory => _cloud!.CreateEventBridgeClient(),
-        TestAwsBackendMode.Emulator => new AmazonEventBridgeClient(EmulatorCredentials, ConfigureEmulator(new AmazonEventBridgeConfig())),
+        TestAwsBackendMode.Emulator => new AmazonEventBridgeClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonEventBridgeConfig())),
         _ => new AmazonEventBridgeClient()
     };
 
@@ -165,7 +193,7 @@ public sealed class TestAwsBackend
 
     public IAmazonLambda CreateLambdaClient() => Mode switch
     {
-        TestAwsBackendMode.Emulator => new AmazonLambdaClient(EmulatorCredentials, ConfigureEmulator(new AmazonLambdaConfig())),
+        TestAwsBackendMode.Emulator => new AmazonLambdaClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonLambdaConfig())),
         TestAwsBackendMode.Aws => new AmazonLambdaClient(),
         _ => throw NoInMemorySupport("Lambda")
     };
@@ -173,21 +201,21 @@ public sealed class TestAwsBackend
     public IAmazonS3 CreateS3Client() => Mode switch
     {
         // Path-style addressing: the emulator rejects requests that put the bucket name in the host name.
-        TestAwsBackendMode.Emulator => new AmazonS3Client(EmulatorCredentials, ConfigureEmulator(new AmazonS3Config { ForcePathStyle = true })),
+        TestAwsBackendMode.Emulator => new AmazonS3Client(EmulatorCredentials.Value, ConfigureEmulator(new AmazonS3Config { ForcePathStyle = true })),
         TestAwsBackendMode.Aws => new AmazonS3Client(),
         _ => throw NoInMemorySupport("S3")
     };
 
     public IAmazonIdentityManagementService CreateIAMClient() => Mode switch
     {
-        TestAwsBackendMode.Emulator => new AmazonIdentityManagementServiceClient(EmulatorCredentials, ConfigureEmulator(new AmazonIdentityManagementServiceConfig())),
+        TestAwsBackendMode.Emulator => new AmazonIdentityManagementServiceClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonIdentityManagementServiceConfig())),
         TestAwsBackendMode.Aws => new AmazonIdentityManagementServiceClient(),
         _ => throw NoInMemorySupport("IAM")
     };
 
     public IAmazonCloudWatchLogs CreateCloudWatchLogsClient() => Mode switch
     {
-        TestAwsBackendMode.Emulator => new AmazonCloudWatchLogsClient(EmulatorCredentials, ConfigureEmulator(new AmazonCloudWatchLogsConfig())),
+        TestAwsBackendMode.Emulator => new AmazonCloudWatchLogsClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonCloudWatchLogsConfig())),
         TestAwsBackendMode.Aws => new AmazonCloudWatchLogsClient(),
         _ => throw NoInMemorySupport("CloudWatch Logs")
     };
@@ -207,7 +235,7 @@ public sealed class TestAwsBackend
         }
 
         using var stsClient = Mode == TestAwsBackendMode.Emulator
-            ? new AmazonSecurityTokenServiceClient(EmulatorCredentials, ConfigureEmulator(new AmazonSecurityTokenServiceConfig()))
+            ? new AmazonSecurityTokenServiceClient(EmulatorCredentials.Value, ConfigureEmulator(new AmazonSecurityTokenServiceConfig()))
             : new AmazonSecurityTokenServiceClient();
         var identity = await stsClient.GetCallerIdentityAsync(new GetCallerIdentityRequest(), cancellationToken);
         if (string.IsNullOrEmpty(identity.Account))

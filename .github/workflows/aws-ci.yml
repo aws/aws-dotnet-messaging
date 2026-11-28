@@ -54,7 +54,13 @@ jobs:
         with:
           dotnet-version: 8.x
       - name: Start AWS Emulator
-        run: docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml up -d --build --wait
+        # The emulator writes the credentials and certificate the tests use to ~/.aws/emulator,
+        # which is shared with the container: create it first (or Docker creates it owned by
+        # root), and run the emulator as the runner's user so it can write there.
+        run: |
+          mkdir -p ~/.aws/emulator
+          export AWS_EMULATOR_USER="$(id -u):$(id -g)"
+          docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml up -d --build --wait
       - name: Run Tests (AWS Emulator)
         env:
           AWS_MESSAGING_TEST_MODE: emulator

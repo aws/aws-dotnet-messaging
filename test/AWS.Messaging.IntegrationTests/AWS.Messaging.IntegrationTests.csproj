@@ -17,6 +17,9 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.*" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.*" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.*" />
+    <!-- 4.1.1.0 added support for the AWS_CA_BUNDLE environment variable, which the tests use to
+         trust AWS Emulator's self-signed certificate (see TestAwsBackend). -->
+    <PackageReference Include="AWSSDK.Core" Version="4.1.1.2" />
     <PackageReference Include="AWSSDK.Extensions.NETCore.Setup" Version="4.0.3.23" />
     <PackageReference Include="AWSSDK.SQS" Version="4.0.100.5" />
     <PackageReference Include="InMemoryAws" Version="2.0.0" />
