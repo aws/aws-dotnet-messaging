@@ -27,27 +27,29 @@ namespace AWS.Messaging.IntegrationTests;
 /// </summary>
 public enum TestAwsBackendMode
 {
-    /// <summary>In-memory InMemoryAws cloud (default). No AWS account or containers needed.</summary>
-    InMemory,
+    /// <summary>Real AWS resources, using the ambient credential chain (default).</summary>
+    Aws,
 
     /// <summary>A local <see href="https://github.com/aws/aws-emulator">AWS Emulator</see> container,
     /// a close approximation of the real AWS APIs. Start it as described in
     /// <c>test/AWS.Messaging.IntegrationTests/docker-compose.yml</c>.</summary>
     Emulator,
 
-    /// <summary>Real AWS resources, using the ambient credential chain.</summary>
-    Aws
+    /// <summary>An in-memory <see href="https://github.com/justeattakeaway/InMemoryAws">InMemoryAws</see>
+    /// cloud. No AWS account or containers needed.</summary>
+    InMemory
 }
 
 /// <summary>
 /// Provides the AWS service clients that the integration tests run against, in one of three modes
 /// (selected via the <c>AWS_MESSAGING_TEST_MODE</c> environment variable):
 /// <list type="bullet">
-/// <item><c>local</c> / unset — in-memory InMemoryAws cloud; <c>dotnet test</c> needs no AWS account.</item>
+/// <item><c>aws</c> / unset — real AWS resources, in the account of the ambient credentials.</item>
 /// <item><c>emulator</c> — a local AWS Emulator container at <c>https://127.0.0.1:9297</c>
-/// (override the port with <c>AWS_EMULATOR_PORT</c>).</item>
-/// <item><c>aws</c> — real AWS resources.</item>
+/// (override the port with <c>AWS_EMULATOR_PORT</c>); no AWS account needed.</item>
+/// <item><c>inmemory</c> — an in-memory InMemoryAws cloud; no AWS account or containers needed.</item>
 /// </list>
+/// The local backends are opt-in, so that by default the tests exercise real AWS.
 /// </summary>
 public sealed class TestAwsBackend
 {
@@ -73,12 +75,18 @@ public sealed class TestAwsBackend
     /// </summary>
     private static readonly Lazy<AWSCredentials> EmulatorCredentials = new(LoadEmulatorCredentials);
 
+    /// <summary>
+    /// The selected backend. An unrecognised value is an error rather than falling back to the
+    /// default, so that a typo in an opt-in mode can't quietly create resources in a real AWS account.
+    /// </summary>
     public static TestAwsBackendMode Mode =>
-        Environment.GetEnvironmentVariable(TestModeEnvironmentVariable)?.ToLowerInvariant() switch
+        Environment.GetEnvironmentVariable(TestModeEnvironmentVariable)?.Trim().ToLowerInvariant() switch
         {
-            "aws" => TestAwsBackendMode.Aws,
+            null or "" or "aws" => TestAwsBackendMode.Aws,
             "emulator" => TestAwsBackendMode.Emulator,
-            _ => TestAwsBackendMode.InMemory
+            "inmemory" => TestAwsBackendMode.InMemory,
+            var value => throw new InvalidOperationException(
+                $"Unrecognised {TestModeEnvironmentVariable} value '{value}'. Use 'aws' (the default), 'emulator' or 'inmemory'.")
         };
 
     /// <summary>
@@ -89,12 +97,30 @@ public sealed class TestAwsBackend
     /// <c>InvalidRuntimeException</c>). Tests are gated on this via
     /// <see cref="LambdaFactAttribute"/>/<see cref="LambdaTheoryAttribute"/>.
     /// </summary>
-    public static string? LambdaSkipReason => Mode switch
+    public static string? LambdaSkipReason
     {
-        TestAwsBackendMode.Aws => null,
-        TestAwsBackendMode.Emulator => $"AWS Emulator cannot execute .NET Lambda functions (it runs only Python and Node.js). Set {TestModeEnvironmentVariable}=aws to run.",
-        _ => $"The in-memory backend does not emulate Lambda. Set {TestModeEnvironmentVariable}=aws to run."
-    };
+        get
+        {
+            TestAwsBackendMode mode;
+            try
+            {
+                mode = Mode;
+            }
+            catch (InvalidOperationException)
+            {
+                // Don't skip: the test then fails when it creates its TestAwsBackend, reporting the
+                // invalid mode, rather than the exception surfacing as a test discovery error.
+                return null;
+            }
+
+            return mode switch
+            {
+                TestAwsBackendMode.Aws => null,
+                TestAwsBackendMode.Emulator => $"AWS Emulator cannot execute .NET Lambda functions (it runs only Python and Node.js). Unset {TestModeEnvironmentVariable} to run against AWS.",
+                _ => $"The in-memory backend does not emulate Lambda. Unset {TestModeEnvironmentVariable} to run against AWS."
+            };
+        }
+    }
 
     /// <summary>
     /// The port the AWS Emulator listens on, overridable via <c>AWS_EMULATOR_PORT</c>. It must
@@ -221,7 +247,7 @@ public sealed class TestAwsBackend
     };
 
     private static NotSupportedException NoInMemorySupport(string service) =>
-        new($"{service} is not emulated by the in-memory backend. Set {TestModeEnvironmentVariable}=emulator or aws to run tests that use it.");
+        new($"{service} is not emulated by the in-memory backend. Unset {TestModeEnvironmentVariable} (or set it to emulator) to run tests that use it.");
 
     /// <summary>
     /// The AWS account id that resources are created under: the cloud's fixed account id

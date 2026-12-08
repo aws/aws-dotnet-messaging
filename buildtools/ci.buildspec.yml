@@ -1,8 +1,8 @@
 version: 0.2
 
-# Run the integration tests against real AWS resources. The default mode (unset)
-# runs them against the in-memory InMemoryAws backend instead, which is
-# covered by a separate credential-free job in the GitHub Actions workflow.
+# Run the integration tests against real AWS resources. This is also the default
+# when AWS_MESSAGING_TEST_MODE is unset; it's set explicitly here so this job
+# can't end up on a local backend (emulator or inmemory) by accident.
 env:
   variables:
     AWS_MESSAGING_TEST_MODE: aws
