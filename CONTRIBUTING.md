@@ -45,7 +45,7 @@ GitHub provides additional document on [forking a repository](https://help.githu
 By default, the integration tests in `test/AWS.Messaging.IntegrationTests` create real resources (SQS queues, SNS topics, EventBridge buses and Lambda functions) in the AWS account of your default credentials, and clean them up afterwards. If you don't want to use an AWS account, set the `AWS_MESSAGING_TEST_MODE` environment variable to run them against a local backend instead:
 
 * `emulator`: a local [AWS Emulator](https://github.com/aws/aws-emulator) container. Start it as described in [`docker-compose.yml`](test/AWS.Messaging.IntegrationTests/docker-compose.yml). The GitHub Actions CI also runs the tests this way.
-* `inmemory`: an in-memory [InMemoryAws](https://github.com/justeattakeaway/InMemoryAws) cloud, which needs no containers.
+* `inmemory`: an in-memory [InMemoryAws](https://github.com/justeattakeaway/InMemoryAws) cloud, which needs no containers. The GitHub Actions CI runs the tests this way too.
 
 The Lambda tests run only against AWS, and are skipped in both local modes.
 
