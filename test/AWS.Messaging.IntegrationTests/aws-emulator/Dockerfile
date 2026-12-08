@@ -6,10 +6,10 @@
 # change test results unexpectedly; bump AWS_EMULATOR_VERSION deliberately. Published
 # versions are listed at
 # https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/versions.json, where
-# an entry such as "1.0.815.1" is version 1.0.815, package revision 1.
+# an entry such as "1.0.1111.1" is version 1.0.1111, package revision 1.
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal
 
-ARG AWS_EMULATOR_VERSION=1.0.815
+ARG AWS_EMULATOR_VERSION=1.0.1111
 # Set automatically by BuildKit to the platform being built (amd64 or arm64).
 ARG TARGETARCH
 
