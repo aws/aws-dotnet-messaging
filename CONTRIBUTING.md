@@ -23,7 +23,7 @@ reported the issue. Please try to include as much information as you can. Detail
 ## Contributing via Pull Requests
 Contributions via pull requests are much appreciated. Before sending us a pull request, please ensure that:
 
-1. You are working against the latest source on the `dev` branch.
+1. You are working against the latest source on the `main` branch.
 2. You check existing open, and recently merged, pull requests to make sure someone else hasn't addressed the problem already.
 3. You open an issue to discuss any significant work - we would hate for your time to be wasted.
 
@@ -34,7 +34,7 @@ To send us a pull request, please:
 3. Ensure local tests pass.
 4. Add a `change file` to your branch that contains a changelog message and the type of increment. More details [here](#adding-a-change-file-to-your-contribution-branch).
 4. Commit to your fork using clear commit messages.
-5. Send us a pull request to the `dev` branch, answering any default questions in the pull request interface.
+5. Send us a pull request to the `main` branch, answering any default questions in the pull request interface.
 6. Pay attention to any automated CI failures reported in the pull request, and stay involved in the conversation.
 
 GitHub provides additional document on [forking a repository](https://help.github.com/articles/fork-a-repo/) and

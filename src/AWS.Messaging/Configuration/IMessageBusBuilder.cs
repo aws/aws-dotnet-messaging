@@ -37,7 +37,6 @@ public interface IMessageBusBuilder
 
     /// <summary>
     /// Adds an EventBridge Publisher to the framework which will handle publishing the defined message type to the specified EventBridge event bus name.
-    /// If you are specifying a global endpoint ID via <see cref="EventBridgePublishOptions"/>, then you must also include the <see href="https://www.nuget.org/packages/AWSSDK.Extensions.CrtIntegration">AWSSDK.Extensions.CrtIntegration</see> package in your application.
     /// </summary>
     /// <param name="eventBusName">The EventBridge event bus name or ARN where the message will be published. If the event bus name is null,
     /// a message-specific event bus must be set on the <see cref="EventBridgeOptions"/> when sending an event.</param>
