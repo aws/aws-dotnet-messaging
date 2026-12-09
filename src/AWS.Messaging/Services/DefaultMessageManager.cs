@@ -241,8 +241,8 @@ public class DefaultMessageManager : IMessageManager
 
         do
         {
-            // Wait for the configured interval before extending visibility
-            await Task.Delay(_configuration.VisibilityTimeoutExtensionHeartbeatInterval, token);
+            // Wait for the configured interval before extending visibility. The interval is configured in seconds.
+            await Task.Delay(TimeSpan.FromSeconds(_configuration.VisibilityTimeoutExtensionHeartbeatInterval), token);
 
             // Select the message envelopes whose corresponding handler task is not yet complete.
             //

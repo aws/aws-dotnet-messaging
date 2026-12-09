@@ -153,7 +153,10 @@ namespace AWS.Messaging.UnitTests
         public async Task DefaultMessageManager_ExtendsVisibilityTimeout_OnlyWhenNecessary()
         {
             var mockSQSMessageCommunication = CreateMockSQSMessageCommunication();
-            var mockHandlerInvoker = CreateMockHandlerInvoker(MessageProcessStatus.Success(), messageHandlingDelay: TimeSpan.FromSeconds(4));
+            // The heartbeat checks in flight messages every second, starting when the first message arrives.
+            // The handler duration and the delay before the second message are offset from those whole-second
+            // checks, so no message starts, finishes or reaches the extension threshold at the same moment as a check.
+            var mockHandlerInvoker = CreateMockHandlerInvoker(MessageProcessStatus.Success(), messageHandlingDelay: TimeSpan.FromSeconds(3.25));
 
             var manager = new DefaultMessageManager(mockSQSMessageCommunication.Object, mockHandlerInvoker.Object, new NullLogger<DefaultMessageManager>(), new MessageManagerConfiguration
             {
@@ -169,7 +172,7 @@ namespace AWS.Messaging.UnitTests
             var earlyTask = manager.ProcessMessageAsync(earlyMessage, subscriberMapping);
 
             // Delay, then start handling another message
-            await Task.Delay(TimeSpan.FromSeconds(3));
+            await Task.Delay(TimeSpan.FromSeconds(2.5));
 
             var laterMessage = new MessageEnvelope<ChatMessage>() { Id = "2" };
             var laterTask = manager.ProcessMessageAsync(laterMessage, subscriberMapping);
@@ -185,16 +188,17 @@ namespace AWS.Messaging.UnitTests
             mockSQSMessageCommunication.VerifyDeleteMessagesAsyncWasCalledWith(earlyMessage, Times.Once());
             mockSQSMessageCommunication.VerifyDeleteMessagesAsyncWasCalledWith(laterMessage, Times.Once());
 
-            // Since the message handler takes 3 seconds, verify the the visibility was extended
+            // Since the message handler takes longer than the visibility timeout, verify that the visibility was extended
             // The 1 to 4 allows for some instability around the second boundaries
             mockSQSMessageCommunication.VerifyExtendMessageVisibilityTimeoutAsync(new[] { earlyMessage }, Times.Between(1, 4, Moq.Range.Inclusive));
             mockSQSMessageCommunication.VerifyExtendMessageVisibilityTimeoutAsync(new[] { laterMessage }, Times.Between(1, 4, Moq.Range.Inclusive));
 
             // Verify that there were no other calls, which is guarding against ExtendMessageVisibilityTimeoutAsync
-            // being called with both messages since we never expect them to be batched together
-            // T  | T+0   | T+1    | T+2    | T+3    | T+4    | T+5    | T + 6  | T + 7  |
-            // M1 | Start |        | Extend | Extend | Finish |        |        |        |
-            // M2 |       |                 | Start  |        | Extend | Extend | Finish |
+            // being called with both messages since we never expect them to be batched together.
+            // M2 reaches the extension threshold at T+3.5, after M1 has finished.
+            // T  | T+0   | T+1    | T+2    | T+2.5  | T+3    | T+3.25 | T+4    | T+5    | T+5.75 |
+            // M1 | Start | Extend | Extend |        | Extend | Finish |        |        |        |
+            // M2 |       |        |        | Start  |        |        | Extend | Extend | Finish |
             mockSQSMessageCommunication.VerifyNoOtherCalls();
             mockHandlerInvoker.VerifyNoOtherCalls();
 

@@ -569,6 +569,11 @@ public class SimulatedMessage
 
 public class SimulatedMessageHandler : IMessageHandler<SimulatedMessage>
 {
+    // TestLambdaLogger writes to a StringBuilder that is not thread-safe, and handlers for
+    // different message groups run concurrently. Serialize logging so concurrent writes
+    // don't throw and fail the message.
+    private static readonly object _logLock = new();
+
     public readonly ILambdaContext _lambdaContext;
     public readonly TempStorage<SimulatedMessage> _messageStorage;
 
@@ -578,12 +583,20 @@ public class SimulatedMessageHandler : IMessageHandler<SimulatedMessage>
         _messageStorage = messageStorage;
     }
 
+    private void Log(string message)
+    {
+        lock (_logLock)
+        {
+            _lambdaContext.Logger.LogInformation(message);
+        }
+    }
+
     public async Task<MessageProcessStatus> HandleAsync(MessageEnvelope<SimulatedMessage> messageEnvelope, CancellationToken token = default)
     {
         var message = messageEnvelope.Message;
         try
         {
-            _lambdaContext.Logger.LogInformation("Message Id: " + message.Id);
+            Log("Message Id: " + message.Id);
 
             await Task.Delay(message.WaitTime);
             if (message.ReturnFailedStatus)
@@ -595,7 +608,7 @@ public class SimulatedMessageHandler : IMessageHandler<SimulatedMessage>
         }
         finally
         {
-            _lambdaContext.Logger.LogInformation("Finished handler: " + message.Id);
+            Log("Finished handler: " + message.Id);
             _messageStorage.FifoMessages.Enqueue(messageEnvelope);
         }
     }
