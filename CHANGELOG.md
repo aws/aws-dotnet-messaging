@@ -1,3 +1,8 @@
+## Release 2026-12-09
+
+### AWS.Messaging (1.7.0)
+* Updated the AWS SDK for .NET dependencies to version 4.1. The AWSSDK.Extensions.CrtIntegration package is no longer required when publishing to an EventBridge global endpoint.
+
 ## Release 2026-08-07
 
 ### AWS.Messaging (1.6.0)
