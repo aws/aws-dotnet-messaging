@@ -1,6 +1,9 @@
 using Amazon.Lambda.Core;
 using Amazon.Lambda.SQSEvents;
+using Amazon.SQS;
+using Amazon.SQS.Model;
 using AWS.Messaging.Lambda;
+using AWS.Messaging.Tests.Common;
 using AWS.Messaging.Tests.Common.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -72,6 +75,11 @@ public class Functions
 
 public class TransactionInfoHandler : IMessageHandler<TransactionInfo>
 {
+    // Queue that tests can set to have each processed message's ID recorded, since CloudWatch Logs
+    // doesn't reliably contain the output of every invocation.
+    private static readonly string? _resultsQueueUrl = Environment.GetEnvironmentVariable(AWSUtilities.ResultsQueueUrlEnvironmentVariable);
+    private static readonly Lazy<IAmazonSQS> _sqsClient = new(() => new AmazonSQSClient());
+
     public async Task<MessageProcessStatus> HandleAsync(MessageEnvelope<TransactionInfo> messageEnvelope, CancellationToken token = default)
     {
         // Wait for the delay specified in the message
@@ -93,6 +101,19 @@ public class TransactionInfoHandler : IMessageHandler<TransactionInfo>
 
         }
 
-        return await Task.FromResult(MessageProcessStatus.Success());
+        // Record the processed message's ID in the results queue, in the processed message's group so each
+        // group's IDs keep the order they were processed in. The results queue uses content based
+        // de-duplication, so a message that is processed again within 5 minutes is only recorded once.
+        if (!string.IsNullOrEmpty(_resultsQueueUrl))
+        {
+            await _sqsClient.Value.SendMessageAsync(new SendMessageRequest
+            {
+                QueueUrl = _resultsQueueUrl,
+                MessageBody = messageEnvelope.Message.TransactionId,
+                MessageGroupId = messageEnvelope.SQSMetadata?.MessageGroupId ?? "default"
+            }, token);
+        }
+
+        return MessageProcessStatus.Success();
     }
 }

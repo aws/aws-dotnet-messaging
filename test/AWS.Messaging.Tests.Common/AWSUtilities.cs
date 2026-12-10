@@ -19,6 +19,17 @@ namespace AWS.Messaging.Tests.Common;
 /// </summary>
 public static class AWSUtilities
 {
+    /// <summary>
+    /// Environment variable that tells the test Lambda function's message handler which SQS queue to
+    /// record each processed message's ID in, so tests can assert on it.
+    /// </summary>
+    public const string ResultsQueueUrlEnvironmentVariable = "RESULTS_QUEUE_URL";
+
+    /// <summary>
+    /// Name of the inline policy that lets the Lambda execution role send to the tests' queues
+    /// </summary>
+    public const string SendToTestQueuesPolicyName = "SendToTestQueues";
+
     public const string LambdaManagedPolicyArn = "arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole";
     private static readonly string LambdaAssumeRolePolicy =
     @"
@@ -75,6 +86,83 @@ public static class AWSUtilities
 
             return executionRoleArn;
         }
+    }
+
+    /// <summary>
+    /// Adds an inline policy to the Lambda execution role that allows sending to the queues the tests create
+    /// (named "MPFTest-..."), which the test function uses to record the messages it processed.
+    /// </summary>
+    /// <param name="iamClient">IAM Client</param>
+    /// <param name="roleName">Name of the execution role</param>
+    /// <param name="roleArn">ARN of the execution role, which provides the account ID</param>
+    public static async Task AllowRoleToSendToTestQueuesAsync(IAmazonIdentityManagementService iamClient, string roleName, string roleArn)
+    {
+        var accountId = roleArn.Split(':')[4];
+        var policyDocument = $$"""
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "sqs:SendMessage",
+                  "Resource": "arn:aws:sqs:*:{{accountId}}:MPFTest-*"
+                }
+              ]
+            }
+            """;
+
+        await iamClient.PutRolePolicyAsync(new PutRolePolicyRequest
+        {
+            RoleName = roleName,
+            PolicyName = SendToTestQueuesPolicyName,
+            PolicyDocument = policyDocument
+        });
+    }
+
+    /// <summary>
+    /// Receives the message IDs that the test Lambda function recorded in a FIFO results queue, until
+    /// <paramref name="isComplete"/> returns true or <paramref name="timeout"/> elapses.
+    /// </summary>
+    /// <remarks>
+    /// The function sends one message per processed message, using the processed message's group ID as the
+    /// message group ID, so each group's IDs are received in the order the function processed them.
+    /// </remarks>
+    /// <param name="sqsClient">SQS client</param>
+    /// <param name="resultsQueueUrl">URL of the FIFO results queue</param>
+    /// <param name="isComplete">Returns true once the results received so far are all the test expects</param>
+    /// <param name="timeout">How long to keep receiving before returning the results received so far</param>
+    /// <returns>The processed message IDs, by message group ID, in the order they were received</returns>
+    public static async Task<Dictionary<string, List<string>>> ReceiveProcessedMessageIdsAsync(IAmazonSQS sqsClient, string resultsQueueUrl,
+        Func<Dictionary<string, List<string>>, bool> isComplete, TimeSpan timeout)
+    {
+        var processedMessageIds = new Dictionary<string, List<string>>();
+        var deadline = DateTime.UtcNow + timeout;
+
+        while (!isComplete(processedMessageIds) && DateTime.UtcNow < deadline)
+        {
+            var response = await sqsClient.ReceiveMessageAsync(new ReceiveMessageRequest
+            {
+                QueueUrl = resultsQueueUrl,
+                MaxNumberOfMessages = 10,
+                WaitTimeSeconds = 5,
+                MessageSystemAttributeNames = new List<string> { MessageSystemAttributeName.MessageGroupId }
+            });
+
+            foreach (var message in response.Messages ?? new List<Message>())
+            {
+                var groupId = message.Attributes[MessageSystemAttributeName.MessageGroupId];
+                if (!processedMessageIds.TryGetValue(groupId, out var groupMessageIds))
+                {
+                    processedMessageIds[groupId] = groupMessageIds = new List<string>();
+                }
+                groupMessageIds.Add(message.Body);
+
+                // Delete each message so the next message in its group can be received
+                await sqsClient.DeleteMessageAsync(resultsQueueUrl, message.ReceiptHandle);
+            }
+        }
+
+        return processedMessageIds;
     }
 
     public async static Task WaitTillRoleAvailableAsync(IAmazonIdentityManagementService iamClient, string roleName)
@@ -169,7 +257,9 @@ public static class AWSUtilities
     /// <param name="handlerName">Name of the actual handler function within the deployment artifact</param>
     /// <param name="executionRoleArn">Lambda execution role to assign</param>
     /// <param name="functionTimeout">Desired function timeout, in seconds</param>
-    public static async Task CreateFunctionAsync(IAmazonLambda lambdaClient, string bucketName, string functionName, string handlerName, string executionRoleArn, int functionTimeout)
+    /// <param name="environmentVariables">Environment variables to set on the function</param>
+    public static async Task CreateFunctionAsync(IAmazonLambda lambdaClient, string bucketName, string functionName, string handlerName, string executionRoleArn, int functionTimeout,
+        Dictionary<string, string>? environmentVariables = null)
     {
         await DeleteFunctionIfExistsAsync(lambdaClient, functionName);
 
@@ -187,6 +277,11 @@ public static class AWSUtilities
             Runtime = Runtime.Dotnet8,
             Role = executionRoleArn,
         };
+
+        if (environmentVariables != null)
+        {
+            createRequest.Environment = new Amazon.Lambda.Model.Environment { Variables = environmentVariables };
+        }
 
         var startTime = DateTime.Now;
         var created = false;
