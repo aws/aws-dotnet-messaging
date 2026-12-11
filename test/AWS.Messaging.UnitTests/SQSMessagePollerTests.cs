@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using Xunit;
+using AWS.Messaging.Tests.Common;
 using AWS.Messaging.Tests.Common.Services;
 using AWS.Messaging.SQS;
 using Microsoft.Extensions.Logging;
@@ -66,7 +67,7 @@ public class SQSMessagePollerTests
         };
         pollingControlToken.StopPolling();
 
-        await RunSQSMessagePollerTest(client, pollingControlToken: pollingControlToken);
+        await RunSQSMessagePollerTest(client, pollingControlToken: pollingControlToken, expectPolling: false);
 
         client.Verify(x => x.ReceiveMessageAsync(It.IsAny<ReceiveMessageRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -135,7 +136,7 @@ public class SQSMessagePollerTests
         };
         perPollerToken.StopPolling();
 
-        await RunSQSMessagePollerTest(client, options => options.PollingControlToken = perPollerToken);
+        await RunSQSMessagePollerTest(client, options => options.PollingControlToken = perPollerToken, expectPolling: false);
 
         client.Verify(x => x.ReceiveMessageAsync(It.IsAny<ReceiveMessageRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -162,7 +163,7 @@ public class SQSMessagePollerTests
         };
         perPollerToken.StopPolling();
 
-        await RunSQSMessagePollerTest(client, options => options.PollingControlToken = perPollerToken, pollingControlToken: busScopedToken);
+        await RunSQSMessagePollerTest(client, options => options.PollingControlToken = perPollerToken, pollingControlToken: busScopedToken, expectPolling: false);
 
         client.Verify(x => x.ReceiveMessageAsync(It.IsAny<ReceiveMessageRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -417,7 +418,11 @@ public class SQSMessagePollerTests
         client.Setup(x => x.ReceiveMessageAsync(It.IsAny<ReceiveMessageRequest>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new QueueDoesNotExistException(""));
 
-        await Assert.ThrowsAsync<QueueDoesNotExistException>(() => RunSQSMessagePollerTest(client));
+        var messagePoller = CreateSQSMessagePoller(client);
+
+        // Stop the poller after 5 seconds, so the test fails instead of hanging if the exception is not rethrown
+        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<QueueDoesNotExistException>(() => messagePoller.StartPollingAsync(source.Token));
     }
 
     /// <summary>
@@ -544,19 +549,29 @@ public class SQSMessagePollerTests
 
     /// <summary>
     /// Helper function that initializes and starts a <see cref="MessagePumpService"/> with
-    /// a mocked SQS client, then cancels after 500ms
+    /// a mocked SQS client, lets it run and then stops it
     /// </summary>
     /// <param name="mockSqsClient">Mocked SQS client</param>
     /// <param name="options">SQS MessagePoller options</param>
     /// <param name="pollingControlToken">Bus-scoped polling control token to start or stop message receipt</param>
-    private async Task RunSQSMessagePollerTest(Mock<IAmazonSQS> mockSqsClient, Action<SQSMessagePollerOptions>? options = null, PollingControlToken? pollingControlToken = null)
+    /// <param name="expectPolling">
+    /// When true, the pump runs until the mocked SQS client was called (at most 5 seconds).
+    /// When false, the pump runs for 500ms, for tests that verify the client is never called.
+    /// </param>
+    private async Task RunSQSMessagePollerTest(Mock<IAmazonSQS> mockSqsClient, Action<SQSMessagePollerOptions>? options = null, PollingControlToken? pollingControlToken = null, bool expectPolling = true)
     {
         var pump = BuildMessagePumpService(mockSqsClient, options, pollingControlToken);
 
-        var source = new CancellationTokenSource();
-        source.CancelAfter(500);
-
+        using var source = new CancellationTokenSource();
         await pump.StartAsync(source.Token);
+
+        // With Microsoft.Extensions.Hosting 10 and later, StartAsync returns before the pollers have started,
+        // so let the pump run before the caller verifies what it did.
+        using var runTime = new CancellationTokenSource(expectPolling ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(500));
+        await AsyncTestUtilities.WaitUntilAsync(() => expectPolling && mockSqsClient.Invocations.Count > 0, runTime.Token, pollIntervalMs: 10);
+
+        source.Cancel();
+        await pump.StopAsync(CancellationToken.None);
     }
 
     /// <summary>

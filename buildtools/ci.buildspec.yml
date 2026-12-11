@@ -6,16 +6,24 @@ version: 0.2
 env:
   variables:
     AWS_MESSAGING_TEST_MODE: aws
+    # dotnet test keeps its test session files in a private directory under /run/user/<uid>, which doesn't
+    # exist in the build container, and warns on every test run. Point it at /tmp instead.
+    VSTEST_ARTIFACTS_BASE_DIRECTORY: /tmp
 
 phases:
   install:
     runtime-versions:
       dotnet: 10.x
+    commands:
+      # Find and delete the global.json files that were added by CodeBuild. This causes issues when multiple SDKs are installed.
+      - find / -type f -name 'global.json' -delete
+      # The libraries also target .NET 11, which needs the .NET 11 SDK to build.
+      - curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 11.0
 
   build:
     commands:
-      - dotnet build AWS.Messaging.sln -c Release
-      - dotnet test AWS.Messaging.sln -c Release --no-build --logger trx --results-directory ./testresults
+      - dotnet build AWS.Messaging.slnx -c Release
+      - dotnet test AWS.Messaging.slnx -c Release --no-build --logger trx --results-directory ./testresults
 reports:
     aws-dotnet-messaging-tests:
         file-format: VisualStudioTrx

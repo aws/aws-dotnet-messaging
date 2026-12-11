@@ -31,11 +31,14 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
-          dotnet-version: 8.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
       - name: Run Tests (in-memory)
         env:
           AWS_MESSAGING_TEST_MODE: inmemory
-        run: dotnet test AWS.Messaging.sln -c Release
+        run: dotnet test AWS.Messaging.slnx -c Release
   # Runs the test suite against a local AWS Emulator (https://github.com/aws/aws-emulator)
   # container, a close approximation of the real AWS APIs. Unlike the run-ci job below, this
   # needs no AWS credentials or repository secrets, so it also provides near-real coverage on
@@ -54,7 +57,10 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
-          dotnet-version: 8.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
       - name: Start AWS Emulator
         # The emulator writes the credentials and certificate the tests use to ~/.aws/emulator,
         # which is shared with the container: create it first (or Docker creates it owned by
@@ -66,7 +72,7 @@ jobs:
       - name: Run Tests (AWS Emulator)
         env:
           AWS_MESSAGING_TEST_MODE: emulator
-        run: dotnet test AWS.Messaging.sln -c Release
+        run: dotnet test AWS.Messaging.slnx -c Release
       - name: AWS Emulator logs
         if: failure()
         run: docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml logs
