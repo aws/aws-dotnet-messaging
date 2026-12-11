@@ -115,6 +115,7 @@ public class LambdaIntegrationTestFixture : IAsyncLifetime, IDisposable
 
         // Create the execution IAM role for the function
         ExecutionRoleArn = await AWSUtilities.CreateFunctionRoleIfNotExists(_iamClient, LambdaExecutionRoleName);
+        await AWSUtilities.AllowRoleToSendToTestQueuesAsync(_iamClient, LambdaExecutionRoleName, ExecutionRoleArn);
 
         // Create the S3 bucket used to deploy the functions
         ArtifactBucketName = TestBucketRoot + Guid.NewGuid().ToString();
@@ -129,7 +130,13 @@ public class LambdaIntegrationTestFixture : IAsyncLifetime, IDisposable
             await AWSUtilities.DeleteDeploymentZipAndBucketAsync(_s3Client, ArtifactBucketName);
         }
 
-        // Delete the Lambda execution role, which requires detaching the policy first
+        // Delete the Lambda execution role, which requires deleting its inline policy and detaching the managed policy first
+        await _iamClient.DeleteRolePolicyAsync(new DeleteRolePolicyRequest
+        {
+            RoleName = LambdaExecutionRoleName,
+            PolicyName = AWSUtilities.SendToTestQueuesPolicyName
+        });
+
         await _iamClient.DetachRolePolicyAsync(new DetachRolePolicyRequest
         {
             RoleName = LambdaExecutionRoleName,
@@ -368,6 +375,7 @@ public class LambdaFifoTests : IAsyncLifetime
     private readonly IAmazonCloudWatchLogs _cloudWatchLogsClient;
     private ISQSPublisher? _publisher;
     private string _queueUrl = "";
+    private string _resultsQueueUrl = "";
 
     public LambdaFifoTests(LambdaIntegrationTestFixture fixture)
     {
@@ -381,8 +389,12 @@ public class LambdaFifoTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        // Create the FIFO queue that the function records each processed message's ID in
+        _resultsQueueUrl = await AWSUtilities.CreateQueueAsync(_sqsClient, isFifo: true);
+
         // Create the function
-        await AWSUtilities.CreateFunctionAsync(_lambdaClient, _fixture.ArtifactBucketName, LambdaIntegrationTestFixture.FunctionPackageName, "LambdaEventWithBatchResponseHandler", _fixture.ExecutionRoleArn, 3);
+        await AWSUtilities.CreateFunctionAsync(_lambdaClient, _fixture.ArtifactBucketName, LambdaIntegrationTestFixture.FunctionPackageName, "LambdaEventWithBatchResponseHandler", _fixture.ExecutionRoleArn, 3,
+            new Dictionary<string, string> { [AWSUtilities.ResultsQueueUrlEnvironmentVariable] = _resultsQueueUrl });
 
         // Create the queue and DLQ and map it to the function
         _queueUrl = await AWSUtilities.CreateQueueAsync(_sqsClient, isFifo: true);
@@ -408,8 +420,9 @@ public class LambdaFifoTests : IAsyncLifetime
         // Delete the function
         await AWSUtilities.DeleteFunctionIfExistsAsync(_lambdaClient, LambdaIntegrationTestFixture.FunctionPackageName);
 
-        // Delete the queue
+        // Delete the queues
         await _sqsClient.DeleteQueueAsync(_queueUrl);
+        await _sqsClient.DeleteQueueAsync(_resultsQueueUrl);
     }
 
     /// <summary>
@@ -421,7 +434,6 @@ public class LambdaFifoTests : IAsyncLifetime
     [InlineData(3, 5)]
     public async Task ProcessFifoLambdaEventsAsync_Success(int numberOfGroups, int numberOfMessagesPerGroup)
     {
-        var publishTimestamp = DateTime.UtcNow;
         var expectedMessagesPerGroup = new Dictionary<string, List<TransactionInfo>>();
 
         for (var groupIndex = 0; groupIndex < numberOfGroups; groupIndex++)
@@ -448,51 +460,19 @@ public class LambdaFifoTests : IAsyncLifetime
             }
         }
 
-        // Wait for the Lambda to handle the messages and write the IDs to CloudWatch
-        await Task.Delay(TimeSpan.FromSeconds(20));
+        // Wait for the Lambda function to record every published message's ID in the results queue
+        var actualMessagesPerGroup = await AWSUtilities.ReceiveProcessedMessageIdsAsync(_sqsClient, _resultsQueueUrl,
+            received => received.Values.Sum(messageIds => messageIds.Count) >= numberOfGroups * numberOfMessagesPerGroup,
+            TimeSpan.FromMinutes(5));
 
-        // Extract the CloudWatch Logs lines that are logged for each message, and sort by timestamp
-        var logs = await AWSUtilities.GetMostRecentLambdaLogs(_cloudWatchLogsClient, LambdaIntegrationTestFixture.FunctionPackageName, publishTimestamp);
-        var handlerLogLines = logs
-            .Where(logEvent => logEvent.Message.Contains("Processed message with Id: "))
-            .OrderBy(logEvent => logEvent.Timestamp)
-            .ToList();
-
-        // Assert that the Lambda handled the number of messages that were published
-        Assert.Equal(numberOfGroups * numberOfMessagesPerGroup, handlerLogLines.Count);
-
-        // Sort the Lambda logs by message group
-        var actualMessagesPerGroup = new Dictionary<string, List<string>>();
-        foreach (var logLine in handlerLogLines)
-        {
-            // Extract IDs from expected format
-            //  "Processed message with Id: {messageEnvelope.Message.TransactionId} as part of group {messageEnvelope.SQSMetadata?.MessageGroupId}"
-            var pieces = logLine.Message.Split(" ");
-            var messageId = pieces[4].Trim() ;
-            var groupId = pieces[9].Trim();
-
-            if (actualMessagesPerGroup.ContainsKey(groupId))
-            {
-                actualMessagesPerGroup[groupId].Add(messageId);
-            }
-            else
-            {
-                actualMessagesPerGroup[groupId] = new List<string> { messageId };
-            }
-        }
-
-        // Now compare the messages IDs in each group, in the order they were published
+        // Compare the message IDs in each group with the order they were published in
+        Assert.Equal(numberOfGroups, actualMessagesPerGroup.Count);
         for (var groupIndex = 0; groupIndex < numberOfGroups; groupIndex++)
         {
             var groupId = groupIndex.ToString();
 
-            Assert.Equal(expectedMessagesPerGroup[groupId].Count, actualMessagesPerGroup[groupId].Count);
-
-            for (var messageIndex = 0; messageIndex < expectedMessagesPerGroup[groupId].Count; messageIndex++)
-            {
-                Assert.Equal(expectedMessagesPerGroup[groupId][messageIndex].TransactionId, actualMessagesPerGroup[groupId][messageIndex]);
+            Assert.True(actualMessagesPerGroup.ContainsKey(groupId), $"No messages were processed for group {groupId}");
+            Assert.Equal(expectedMessagesPerGroup[groupId].Select(message => message.TransactionId), actualMessagesPerGroup[groupId]);
             }
         }
     }
-}
-

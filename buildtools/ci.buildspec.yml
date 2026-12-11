@@ -10,7 +10,7 @@ env:
 phases:
   install:
     runtime-versions:
-      dotnet: 8.x
+      dotnet: 10.x
 
   build:
     commands:
