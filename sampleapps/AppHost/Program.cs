@@ -21,15 +21,19 @@ var awsResources = builder.AddAWSCloudFormationTemplate("AspireSampleDevResource
                           .WithReference(awsConfig);
 
 
+// The sample projects have several target frameworks; the AppHost builds and runs their .NET 10 build.
 builder.AddDotnetProject("PublisherAPI", "../PublisherAPI")
+       .WithBuildEnvironment("TargetFramework", "net10.0")
        .WithReference(awsResources);
 
 // Note: PollyIntegration and SubscriberService demonstrate different ways to process messages
 // and should not run simultaneously. Comment/uncomment the appropriate line below to switch between them.
 builder.AddDotnetProject("SubscriberService", "../SubscriberService")
+      .WithBuildEnvironment("TargetFramework", "net10.0")
       .WithReference(awsResources);
 
 // builder.AddDotnetProject("PollyIntegration", "../PollyIntegration")
+//        .WithBuildEnvironment("TargetFramework", "net10.0")
 //        .WithReference(awsResources);
 
 

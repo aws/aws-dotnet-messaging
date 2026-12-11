@@ -101,7 +101,7 @@ public class LambdaIntegrationTestFixture : IAsyncLifetime, IDisposable
                 FileName = "dotnet",
                 CreateNoWindow = true,
                 // Package for the host's architecture, matching the Architectures the functions are created with.
-                Arguments = $"lambda package -c Release --function-architecture {AWSUtilities.HostLambdaArchitecture}",
+                Arguments = $"lambda package -c Release --framework net10.0 --function-architecture {AWSUtilities.HostLambdaArchitecture}",
                 WorkingDirectory = path
             }
         };

@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Aspire 17 requires .NET 10 or later -->
+    <!-- Aspire 17 requires .NET 10 or later, so the AppHost has one target framework instead of the list in the root file -->
+    <TargetFrameworks />
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <IsAspireHost>true</IsAspireHost>
