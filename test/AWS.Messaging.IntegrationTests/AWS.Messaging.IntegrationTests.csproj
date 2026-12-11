@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- The tests run on every target framework of the libraries. This replaces the single target framework set in the root file. -->
+    <TargetFramework />
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <!-- The Lambda tests share one function package, IAM role and function names, so the target frameworks can't run at the same time -->
+    <TestTfmsInParallel>false</TestTfmsInParallel>
   </PropertyGroup>
 
   <ItemGroup>

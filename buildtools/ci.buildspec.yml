@@ -11,6 +11,11 @@ phases:
   install:
     runtime-versions:
       dotnet: 10.x
+    commands:
+      # Find and delete the global.json files that were added by CodeBuild. This causes issues when multiple SDKs are installed.
+      - find / -type f -name 'global.json' -delete
+      # The libraries also target .NET 11, which needs the .NET 11 SDK to build.
+      - curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 11.0
 
   build:
     commands:

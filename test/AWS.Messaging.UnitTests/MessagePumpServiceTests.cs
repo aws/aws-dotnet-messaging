@@ -1,10 +1,13 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using AWS.Messaging.Configuration;
 using AWS.Messaging.Services;
+using AWS.Messaging.Tests.Common;
 using Moq;
 using Xunit;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,7 +24,7 @@ public class MessagePumpServiceTests
     /// for each configured <see cref="SQSMessagePollerConfiguration"/>
     /// </summary>
     [Fact]
-    public void MessagePumpService_CreatesMessagePollers()
+    public async Task MessagePumpService_CreatesMessagePollers()
     {
         var queueA = new SQSMessagePollerConfiguration("queueA");
         var queueB = new SQSMessagePollerConfiguration("queueB");
@@ -35,7 +38,12 @@ public class MessagePumpServiceTests
 
         var messagePumpService = new MessagePumpService(new NullLogger<MessagePumpService>(), configuration, messagePollerFactoryMock.Object);
 
-        var combinedTask = messagePumpService.StartAsync(new CancellationToken());
+        await messagePumpService.StartAsync(new CancellationToken());
+
+        // With Microsoft.Extensions.Hosting 10 and later, StartAsync returns before ExecuteAsync has run,
+        // so wait until the pollers were created rather than expecting them right after it returns.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await AsyncTestUtilities.WaitUntilAsync(() => messagePollerFactoryMock.Invocations.Count >= 2, timeout.Token);
 
         messagePollerFactoryMock.Verify(x => x.CreateMessagePoller(It.IsAny<IMessagePollerConfiguration>()), Times.Exactly(2));
         messagePollerFactoryMock.Verify(x => x.CreateMessagePoller(queueA), Times.Once());
