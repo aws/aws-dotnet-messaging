@@ -35,7 +35,7 @@ jobs:
       - name: Run Tests (in-memory)
         env:
           AWS_MESSAGING_TEST_MODE: inmemory
-        run: dotnet test AWS.Messaging.sln -c Release
+        run: dotnet test AWS.Messaging.slnx -c Release
   # Runs the test suite against a local AWS Emulator (https://github.com/aws/aws-emulator)
   # container, a close approximation of the real AWS APIs. Unlike the run-ci job below, this
   # needs no AWS credentials or repository secrets, so it also provides near-real coverage on
@@ -66,7 +66,7 @@ jobs:
       - name: Run Tests (AWS Emulator)
         env:
           AWS_MESSAGING_TEST_MODE: emulator
-        run: dotnet test AWS.Messaging.sln -c Release
+        run: dotnet test AWS.Messaging.slnx -c Release
       - name: AWS Emulator logs
         if: failure()
         run: docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml logs

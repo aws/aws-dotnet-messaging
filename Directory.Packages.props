@@ -1,0 +1,33 @@
+<Project>
+  <!-- Central Package Management - Root File -->
+  <PropertyGroup>
+    <MicrosoftExtensionsVersion>8.0.*</MicrosoftExtensionsVersion>
+    <OpenTelemetryVersion>1.15.3</OpenTelemetryVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- AWS SDK Packages -->
+    <PackageVersion Include="AWSSDK.EventBridge" Version="4.1.0.3" />
+    <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup" Version="4.1.0.4" />
+    <PackageVersion Include="AWSSDK.SimpleNotificationService" Version="4.1.0.3" />
+    <PackageVersion Include="AWSSDK.SQS" Version="4.1.0.3" />
+
+    <!-- Amazon Lambda Packages -->
+    <PackageVersion Include="Amazon.Lambda.Core" Version="2.8.1" />
+    <PackageVersion Include="Amazon.Lambda.SQSEvents" Version="2.2.1" />
+
+    <!-- Microsoft Extensions Packages -->
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="$(MicrosoftExtensionsVersion)" />
+
+    <!-- Build and Source Control Packages -->
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="8.0.0" />
+
+    <!-- OpenTelemetry Packages -->
+    <PackageVersion Include="OpenTelemetry" Version="$(OpenTelemetryVersion)" />
+    <PackageVersion Include="OpenTelemetry.Api" Version="$(OpenTelemetryVersion)" />
+  </ItemGroup>
+</Project>
