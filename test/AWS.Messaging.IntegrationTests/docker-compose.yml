@@ -1,0 +1,50 @@
+# Local AWS Emulator (https://github.com/aws/aws-emulator) used by the integration tests
+# when AWS_MESSAGING_TEST_MODE=emulator. On macOS and Linux:
+#
+#   mkdir -p ~/.aws/emulator
+#   export AWS_EMULATOR_USER="$(id -u):$(id -g)"   # Linux only; see below
+#   docker compose -f test/AWS.Messaging.IntegrationTests/docker-compose.yml up -d --build --wait
+#   AWS_MESSAGING_TEST_MODE=emulator dotnet test test/AWS.Messaging.IntegrationTests
+#
+# AWS Emulator doesn't publish a container image, so the image is built from the
+# Dockerfile in ./aws-emulator, which installs a pinned version of its RPM package.
+#
+# On each start the emulator generates fresh SigV4 credentials and a self-signed TLS
+# certificate (it serves HTTPS only), and writes them to ~/.aws/emulator/<port>/. That
+# directory is shared with the host so the tests can sign requests with those credentials
+# and trust that certificate, through the AWS SDK's AWS_CA_BUNDLE support (see TestAwsBackend).
+# Following https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-docker.html:
+#
+# - HOME is passed through so the emulator writes to the same path inside the container as
+#   on the host.
+# - Create ~/.aws/emulator before starting, or Docker creates it owned by root.
+# - On Linux, set AWS_EMULATOR_USER to your uid:gid so the emulator can write to the
+#   directory and the files belong to you. It defaults to 1000:1000, the usual uid of the
+#   first user on a Linux machine. (Docker Desktop on macOS maps file ownership itself.)
+#
+# The emulator deletes its files when it stops, and keeps all resources in memory, so
+# `docker compose down` (or a restart) gives a clean slate.
+#
+# The port defaults to 9297; set AWS_EMULATOR_PORT, for both docker compose and dotnet test,
+# if that clashes with another process on your machine. The emulator has to listen on the
+# same port it's published on, because it writes the port into the files it generates. It's
+# published on 127.0.0.1 only, so nothing outside this machine can reach it.
+services:
+  aws-emulator:
+    build: ./aws-emulator
+    image: aws-dotnet-messaging/aws-emulator:local
+    command: ["-p", "${AWS_EMULATOR_PORT:-9297}", "--telemetry", "off"]
+    user: "${AWS_EMULATOR_USER:-1000:1000}"
+    environment:
+      HOME: "${HOME}"
+    volumes:
+      - "${HOME}/.aws/emulator:${HOME}/.aws/emulator"
+    ports:
+      - "127.0.0.1:${AWS_EMULATOR_PORT:-9297}:${AWS_EMULATOR_PORT:-9297}"
+    mem_limit: 2g
+    healthcheck:
+      # -k: this only checks that the emulator is up; the tests validate its certificate.
+      test: ["CMD", "curl", "-fsk", "https://127.0.0.1:${AWS_EMULATOR_PORT:-9297}/__admin/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 60

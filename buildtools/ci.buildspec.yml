@@ -1,5 +1,12 @@
 version: 0.2
 
+# Run the integration tests against real AWS resources. This is also the default
+# when AWS_MESSAGING_TEST_MODE is unset; it's set explicitly here so this job
+# can't end up on a local backend (emulator or inmemory) by accident.
+env:
+  variables:
+    AWS_MESSAGING_TEST_MODE: aws
+
 phases:
   install:
     runtime-versions:
