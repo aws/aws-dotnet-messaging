@@ -6,6 +6,9 @@ version: 0.2
 env:
   variables:
     AWS_MESSAGING_TEST_MODE: aws
+    # dotnet test keeps its test session files in a private directory under /run/user/<uid>, which doesn't
+    # exist in the build container, and warns on every test run. Point it at /tmp instead.
+    VSTEST_ARTIFACTS_BASE_DIRECTORY: /tmp
 
 phases:
   install:
