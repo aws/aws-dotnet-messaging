@@ -21,15 +21,15 @@ var awsResources = builder.AddAWSCloudFormationTemplate("AspireSampleDevResource
                           .WithReference(awsConfig);
 
 
-builder.AddProject<Projects.PublisherAPI>("PublisherAPI")
+builder.AddDotnetProject("PublisherAPI", "../PublisherAPI")
        .WithReference(awsResources);
 
 // Note: PollyIntegration and SubscriberService demonstrate different ways to process messages
 // and should not run simultaneously. Comment/uncomment the appropriate line below to switch between them.
-builder.AddProject<Projects.SubscriberService>("SubscriberService")
+builder.AddDotnetProject("SubscriberService", "../SubscriberService")
       .WithReference(awsResources);
 
-// builder.AddProject<Projects.PollyIntegration>("PollyIntegration")
+// builder.AddDotnetProject("PollyIntegration", "../PollyIntegration")
 //        .WithReference(awsResources);
 
 

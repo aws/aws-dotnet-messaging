@@ -50,7 +50,7 @@ Shows how to use the framework with AWS Lambda:
 
 ## Prerequisites
 
-- .NET 8.0 or later
+- .NET 8.0 or later (.NET 10.0 or later for the Aspire AppHost)
 - AWS account with appropriate permissions
 - .NET Aspire workload installed
 
