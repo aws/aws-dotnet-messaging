@@ -1,3 +1,8 @@
+## Release 2026-12-11
+
+### AWS.Messaging (1.7.1)
+* Fixed VisibilityTimeoutExtensionHeartbeatInterval being treated as milliseconds instead of seconds, which made in flight messages get checked for visibility timeout extension every millisecond.
+
 ## Release 2026-12-09
 
 ### AWS.Messaging (1.7.0)
