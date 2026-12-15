@@ -1,26 +1,26 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <Sdk Name="Aspire.AppHost.Sdk" Version="9.0.0" />
-
   <PropertyGroup>
+    <!-- Aspire 17 requires .NET 10 or later, so the AppHost has one target framework instead of the list in the root file -->
+    <TargetFrameworks />
+    <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <IsAspireHost>true</IsAspireHost>
+    <!-- ASPIRE004: the class library Lambda function is referenced as a resource on purpose; AddAWSLambdaFunction runs it. -->
+    <NoWarn>$(NoWarn);ASPIRE004</NoWarn>
     <UserSecretsId>979600ca-75aa-4eca-aff7-492ae2af1d88</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.AppHost" Version="9.1.0" />
-    <PackageReference Include="Aspire.Hosting.AWS" Version="9.4.1" />
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.AWS" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\LambdaMessaging\LambdaMessaging.csproj" />
-    <ProjectReference Include="..\PollyIntegration\PollyIntegration.csproj" />
-    <ProjectReference Include="..\PublisherAPI\PublisherAPI.csproj" />
-    <ProjectReference Include="..\SubscriberService\SubscriberService.csproj" />
+    <!-- The Lambda project is added with AddAWSLambdaFunction<T>, which needs the generated Projects.* type. Without Aspire.AppHost.Sdk
+         the reference must opt in explicitly, using the same metadata the SDK used to apply by default. -->
+    <ProjectReference Include="..\LambdaMessaging\LambdaMessaging.csproj" IsAspireProjectResource="true" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" ExcludeAssets="all" Private="false" />
   </ItemGroup>
 
 </Project>

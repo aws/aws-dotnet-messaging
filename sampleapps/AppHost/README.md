@@ -12,7 +12,7 @@ The AppHost project coordinates the following sample applications:
 
 ## Prerequisites
 
-- .NET 8.0 or later
+- .NET 10.0 or later
 - AWS CLI configured with appropriate credentials
 - .NET Aspire workload installed
 

@@ -290,7 +290,7 @@ public static class AWSUtilities
             Handler = $"{functionName}::{functionName}.Functions::{handlerName}",
             MemorySize = 512,
             Timeout = functionTimeout,
-            Runtime = Runtime.Dotnet8,
+            Runtime = Runtime.Dotnet10,
             Architectures = new List<string> { HostLambdaArchitecture },
             Role = executionRoleArn,
         };

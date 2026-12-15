@@ -13,7 +13,7 @@ This sample shows how to:
 
 ## Prerequisites
 
-- .NET 8.0 or later
+- .NET 10.0 or later
 - Follow the setup instructions in the AppHost README to ensure all AWS resources and .NET Aspire components are properly configured
 
 ## Project Structure

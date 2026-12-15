@@ -45,7 +45,7 @@ public class TestUtilities
             throw new Exception("No test project directory found");
         }
 
-        var deploymentZipFile = Path.Combine(testsProjectDirectory, $"{functionName}\\bin\\Release\\net8.0\\{functionName}.zip".Replace('\\', Path.DirectorySeparatorChar));
+        var deploymentZipFile = Path.Combine(testsProjectDirectory, $"{functionName}\\bin\\Release\\net10.0\\{functionName}.zip".Replace('\\', Path.DirectorySeparatorChar));
 
         if (!File.Exists(deploymentZipFile))
         {
