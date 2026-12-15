@@ -1,3 +1,13 @@
+## Release 2026-12-15
+
+### AWS.Messaging (1.8.0)
+* Added the net10.0 and net11.0 target frameworks
+* Updated the AWS SDK for .NET dependencies to versions that require AWSSDK.Core 4.1.3.1 or later
+### AWS.Messaging.Lambda (1.1.0)
+* Added the net10.0 and net11.0 target frameworks
+### AWS.Messaging.Telemetry.OpenTelemetry (1.1.0)
+* Added the net10.0 and net11.0 target frameworks
+
 ## Release 2026-12-11
 
 ### AWS.Messaging (1.7.1)
