@@ -7,7 +7,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <EnforceCodeStyleInBuild>True</EnforceCodeStyleInBuild>
     <NoWarn>CS1591</NoWarn>
-    <Version>1.7.1</Version>
+    <Version>1.8.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
