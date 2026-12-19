@@ -255,15 +255,38 @@ public class DefaultMessageManager : IMessageManager
             // TODO: Handle the race condition where a message could have finished handling and be deleted concurrently
             if (unfinishedMessages.Any())
             {
-                // Update the timestamp that the visibility timeout window is expected to expire
                 // Per SQS documentation: "The new timeout period takes effect from the time you call the ChangeMessageVisibility action"
+                var extensionRequestedAt = DateTimeOffset.UtcNow;
+
+                var failedMessages = await ExtendVisibilityTimeoutAsync(unfinishedMessages.Select(messageAndMetadata => messageAndMetadata.Key), token);
+
+                // Update the timestamp that the visibility timeout window is expected to expire.
+                // Messages that failed keep their old timestamp, so the next heartbeat retries them.
                 foreach (var unfinishedMessage in unfinishedMessages)
                 {
-                    unfinishedMessage.Value.UpdateExpectedVisibilityTimeoutExpiration(_configuration.VisibilityTimeout);
+                    if (!failedMessages.Contains(unfinishedMessage.Key))
+                    {
+                        unfinishedMessage.Value.UpdateExpectedVisibilityTimeoutExpiration(extensionRequestedAt, _configuration.VisibilityTimeout);
+                    }
                 }
-
-                await _sqsMessageCommunication.ExtendMessageVisibilityTimeoutAsync(unfinishedMessages.Select(messageAndMetadata => messageAndMetadata.Key), token);
             }
         } while (_inFlightMessageMetadata.Any() && !token.IsCancellationRequested);
+    }
+
+    /// <summary>
+    /// Extends the visibility timeout of the given messages
+    /// </summary>
+    /// <param name="messages">Messages to extend</param>
+    /// <param name="token">Cancellation token to stop the visibility timeout extension</param>
+    /// <returns>The messages to retry. Empty if <see cref="_sqsMessageCommunication"/> does not report failures.</returns>
+    private async Task<IReadOnlySet<MessageEnvelope>> ExtendVisibilityTimeoutAsync(IEnumerable<MessageEnvelope> messages, CancellationToken token)
+    {
+        if (_sqsMessageCommunication is IMessageVisibilityExtender visibilityExtender)
+        {
+            return await visibilityExtender.ExtendVisibilityTimeoutAndGetFailuresAsync(messages, token);
+        }
+
+        await _sqsMessageCommunication.ExtendMessageVisibilityTimeoutAsync(messages, token);
+        return new HashSet<MessageEnvelope>();
     }
 }

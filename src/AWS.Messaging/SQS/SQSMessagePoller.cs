@@ -14,7 +14,7 @@ namespace AWS.Messaging.SQS;
 /// <summary>
 /// SQS implementation of the <see cref="IMessagePoller" />
 /// </summary>
-internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication
+internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication, IMessageVisibilityExtender
 {
     private readonly IAmazonSQS _sqsClient;
     private readonly ILogger<SQSMessagePoller> _logger;
@@ -303,11 +303,22 @@ internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication
     /// <inheritdoc/>
     public async Task ExtendMessageVisibilityTimeoutAsync(IEnumerable<MessageEnvelope> messages, CancellationToken token = default)
     {
+        await ExtendVisibilityTimeoutAndGetFailuresAsync(messages, token);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlySet<MessageEnvelope>> ExtendVisibilityTimeoutAndGetFailuresAsync(IEnumerable<MessageEnvelope> messages, CancellationToken token = default)
+    {
+        var messagesToRetry = new HashSet<MessageEnvelope>();
+
         if (!messages.Any())
         {
-            return;
+            return messagesToRetry;
         }
 
+        // Maps the ID of each batch entry to its message. The index in the ID is only unique within
+        // a batch, so each batch has its own map.
+        var messagesByEntryId = new List<Dictionary<string, MessageEnvelope>> { new() };
         var requestBatches = new List<ChangeMessageVisibilityBatchRequest>();
 
         var currentRequest = new ChangeMessageVisibilityBatchRequest
@@ -330,13 +341,17 @@ internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication
                         QueueUrl = _configuration.SubscriberEndpoint,
                         Entries = new List<ChangeMessageVisibilityBatchRequestEntry>()
                     };
+                    messagesByEntryId.Add(new());
                 }
+
+                var entryId = $"batchNum_{currentRequest.Entries.Count}_messageId_{message.Id}";
                 currentRequest.Entries.Add(new ChangeMessageVisibilityBatchRequestEntry
                 {
-                    Id = $"batchNum_{currentRequest.Entries.Count}_messageId_{message.Id}",
+                    Id = entryId,
                     ReceiptHandle = message.SQSMetadata.ReceiptHandle,
                     VisibilityTimeout = _configuration.VisibilityTimeout
                 });
+                messagesByEntryId[^1][entryId] = message;
             }
             else
             {
@@ -361,8 +376,9 @@ internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication
             _logger.LogError(ex, "An unexpected exception occurred while extending message visibility on queue {SubscriberEndpoint}", _configuration.SubscriberEndpoint);
         }
 
-        foreach (var changeMessageVisibilityBatchTask in changeMessageVisibilityBatchTasks)
+        for (var batchIndex = 0; batchIndex < changeMessageVisibilityBatchTasks.Count; batchIndex++)
         {
+            var changeMessageVisibilityBatchTask = changeMessageVisibilityBatchTasks[batchIndex];
             if (!changeMessageVisibilityBatchTask.IsFaulted)
             {
                 var response = changeMessageVisibilityBatchTask.Result;
@@ -392,11 +408,18 @@ internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication
                             _logger.LogError("Failed to extend the visibility of message {FailedMessageId} on queue {SubscriberEndpoint} with code {Code}: {FailedMessage}",
                                 failedMessage.Id, _configuration.SubscriberEndpoint, failedMessage.Code, failedMessage.Message);
                         }
+
+                        if (!IsReceiptHandleRejected(failedMessage) && messagesByEntryId[batchIndex].TryGetValue(failedMessage.Id, out var message))
+                        {
+                            messagesToRetry.Add(message);
+                        }
                     }
                 }
             }
             else
             {
+                messagesToRetry.UnionWith(messagesByEntryId[batchIndex].Values);
+
                 if (changeMessageVisibilityBatchTask.Exception?.InnerException is AmazonSQSException amazonEx)
                 {
                     _logger.LogError(amazonEx, "Failed to extend the visibility of message(s) [{MessageIds}] on queue {SubscriberEndpoint}",
@@ -420,7 +443,16 @@ internal class SQSMessagePoller : IMessagePoller, ISQSMessageCommunication
                 }
             }
         }
+
+        return messagesToRetry;
     }
+
+    /// <summary>
+    /// Determines if SQS rejected an entry because of its receipt handle, for example because the message
+    /// was deleted or its receipt handle expired. Retrying cannot fix that.
+    /// </summary>
+    private static bool IsReceiptHandleRejected(BatchResultErrorEntry failedMessage) =>
+        failedMessage.Code is "ReceiptHandleIsInvalid" or "InvalidParameterValue";
 
     /// <inheritdoc/>
     /// <remarks>This is a no-op since we currently do not have any special logic to handle messages that failed to process in <see cref="SQSMessagePoller"/></remarks>
