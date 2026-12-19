@@ -1,0 +1,11 @@
+{
+  "Projects": [
+    {
+      "Name": "AWS.Messaging",
+      "Type": "Patch",
+      "ChangelogMessages": [
+        "Fixed the visibility timeout heartbeat treating a failed extension as successful. Messages whose extension failed are now retried at the next heartbeat instead of after almost a full visibility timeout."
+      ]
+    }
+  ]
+}

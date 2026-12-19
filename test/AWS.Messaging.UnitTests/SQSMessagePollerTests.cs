@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -21,6 +22,7 @@ using AWS.Messaging.Tests.Common;
 using AWS.Messaging.Tests.Common.Services;
 using AWS.Messaging.SQS;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Reflection;
 
 namespace AWS.Messaging.UnitTests;
@@ -406,6 +408,100 @@ public class SQSMessagePollerTests
         Assert.DoesNotContain(_inMemoryLogger.Logs, (x => x.Message.Contains("batchNum_0_messageId_1")));
         // But we should see an entry for message 2, which failed to extend visibility for a different reason
         Assert.Single(_inMemoryLogger.Logs, (x => x.Message.Contains("batchNum_0_messageId_2") && x.LogLevel == LogLevel.Error));
+    }
+
+    /// <summary>
+    /// Tests that a message whose visibility timeout extension failed is retried at the next heartbeat,
+    /// while a message that was extended in the same batch is left alone until it is close to expiring again.
+    /// </summary>
+    [Fact]
+    public async Task SQSMessagePoller_FailedVisibilityExtension_IsRetriedAtNextHeartbeat()
+    {
+        var requests = new ConcurrentQueue<List<string>>();
+
+        var client = new Mock<IAmazonSQS>();
+        client.Setup(x => x.DeleteMessageBatchAsync(It.IsAny<DeleteMessageBatchRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DeleteMessageBatchResponse());
+        client.Setup(x => x.ChangeMessageVisibilityBatchAsync(It.IsAny<ChangeMessageVisibilityBatchRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChangeMessageVisibilityBatchRequest request, CancellationToken _) =>
+            {
+                requests.Enqueue(request.Entries.Select(x => x.ReceiptHandle).OrderBy(x => x).ToList());
+                return new ChangeMessageVisibilityBatchResponse
+                {
+                    Failed = request.Entries
+                        .Where(x => x.ReceiptHandle == "rh2")
+                        .Select(x => new BatchResultErrorEntry { Id = x.Id, Code = "RequestThrottled", Message = "Request throttled" })
+                        .ToList()
+                };
+            });
+
+        // Keep both messages in flight until the test is done
+        var handlerCompletion = new TaskCompletionSource<MessageProcessStatus>();
+        var handlerInvoker = new Mock<IHandlerInvoker>();
+        handlerInvoker.Setup(x => x.InvokeAsync(It.IsAny<MessageEnvelope>(), It.IsAny<SubscriberMapping>(), It.IsAny<CancellationToken>()))
+            .Returns(handlerCompletion.Task);
+
+        // The messages reach the threshold 3 seconds after they are received or extended, which is between two heartbeats:
+        // T         | T+0   | T+2 | T+4    | T+6    |
+        // Message 1 | Start |     | Extend |        |
+        // Message 2 | Start |     | Fail   | Retry  |
+        var manager = new DefaultMessageManager(
+            (ISQSMessageCommunication)CreateSQSMessagePoller(client),
+            handlerInvoker.Object,
+            NullLogger<DefaultMessageManager>.Instance,
+            new MessageManagerConfiguration
+            {
+                VisibilityTimeout = 60,
+                VisibilityTimeoutExtensionThreshold = 57,
+                VisibilityTimeoutExtensionHeartbeatInterval = 2
+            });
+
+        var mapping = SubscriberMapping.Create<ChatMessageHandler, ChatMessage>();
+        var processing = Task.WhenAll(
+            manager.ProcessMessageAsync(new MessageEnvelope<ChatMessage> { Id = "1", SQSMetadata = new SQSMetadata { ReceiptHandle = "rh1" } }, mapping),
+            manager.ProcessMessageAsync(new MessageEnvelope<ChatMessage> { Id = "2", SQSMetadata = new SQSMetadata { ReceiptHandle = "rh2" } }, mapping));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await AsyncTestUtilities.WaitUntilAsync(() => requests.Count >= 2, timeout.Token, pollIntervalMs: 50);
+
+        handlerCompletion.SetResult(MessageProcessStatus.Success());
+        await processing;
+
+        Assert.Collection(requests,
+            first => Assert.Equal(new[] { "rh1", "rh2" }, first),
+            second => Assert.Equal(new[] { "rh2" }, second));
+    }
+
+    /// <summary>
+    /// Tests that the poller reports the messages to retry for failed entries and for batches that threw,
+    /// except for entries that SQS rejected because of their receipt handle.
+    /// </summary>
+    [Fact]
+    public async Task SQSMessagePoller_ExtendVisibilityTimeout_ReportsMessagesToRetry()
+    {
+        var client = new Mock<IAmazonSQS>();
+
+        // The first 10 messages are in one batch, the other 2 are in a second batch that throws
+        client.Setup(x => x.ChangeMessageVisibilityBatchAsync(It.Is<ChangeMessageVisibilityBatchRequest>(x => x.Entries.Count == 10), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChangeMessageVisibilityBatchRequest request, CancellationToken _) => new ChangeMessageVisibilityBatchResponse
+            {
+                Failed = new List<BatchResultErrorEntry>
+                {
+                    new() { Id = request.Entries[3].Id, Code = "RequestThrottled", Message = "Request throttled" },
+                    new() { Id = request.Entries[5].Id, Code = "ReceiptHandleIsInvalid", Message = "Message does not exist or is not available for visibility timeout change" },
+                    new() { Id = request.Entries[7].Id, Code = "InvalidParameterValue", Message = "The receipt handle has expired" }
+                }
+            });
+        client.Setup(x => x.ChangeMessageVisibilityBatchAsync(It.Is<ChangeMessageVisibilityBatchRequest>(x => x.Entries.Count == 2), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OverLimitException(""));
+
+        var messages = Enumerable.Range(0, 12)
+            .Select(i => new MessageEnvelope<ChatMessage> { Id = i.ToString(), SQSMetadata = new SQSMetadata { ReceiptHandle = "rh" + i } })
+            .ToList();
+
+        var messagesToRetry = await ((IMessageVisibilityExtender)CreateSQSMessagePoller(client)).ExtendVisibilityTimeoutAndGetFailuresAsync(messages);
+
+        Assert.Equal(new[] { "3", "10", "11" }, messagesToRetry.Select(x => x.Id).OrderBy(int.Parse));
     }
 
     /// <summary>

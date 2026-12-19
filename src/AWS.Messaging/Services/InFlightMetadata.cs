@@ -19,12 +19,13 @@ internal class InFlightMetadata
     internal DateTimeOffset ExpectedVisibilityTimeoutExpiration { get; set; }
 
     /// <summary>
-    /// Updates the <see cref="ExpectedVisibilityTimeoutExpiration"/> to given number of seconds from now
+    /// Updates the <see cref="ExpectedVisibilityTimeoutExpiration"/> to given number of seconds after the extension was requested
     /// </summary>
-    /// <param name="newVisibilityTimeoutWindowSeconds">How many seconds from now the message is now expected to become visible again</param>
-    internal void UpdateExpectedVisibilityTimeoutExpiration(int newVisibilityTimeoutWindowSeconds)
+    /// <param name="extensionRequestedAt">When the visibility timeout extension was requested</param>
+    /// <param name="newVisibilityTimeoutWindowSeconds">How many seconds after the request the message is now expected to become visible again</param>
+    internal void UpdateExpectedVisibilityTimeoutExpiration(DateTimeOffset extensionRequestedAt, int newVisibilityTimeoutWindowSeconds)
     {
-        ExpectedVisibilityTimeoutExpiration = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(newVisibilityTimeoutWindowSeconds);
+        ExpectedVisibilityTimeoutExpiration = extensionRequestedAt + TimeSpan.FromSeconds(newVisibilityTimeoutWindowSeconds);
     }
 
     /// <summary>
