@@ -1,0 +1,11 @@
+{
+  "Projects": [
+    {
+      "Name": "AWS.Messaging",
+      "Type": "Patch",
+      "ChangelogMessages": [
+        "Separate logs for returned failed message statuses into a filterable category without hiding handler exception logs."
+      ]
+    }
+  ]
+}
