@@ -311,6 +311,20 @@ The outer `MessageEnvelope` contains metadata used by the framework. Its `messag
 
 You can return `MessageProcessStatus.Success()` to indicate that the message was processed successfully and the framework will delete the message from the SQS queue. When returning `MessageProcessStatus.Failed()` the message will remain in the queue, where it can be processed again or moved to a [dead-letter queue](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html) if configured.
 
+With the default message manager factory, errors logged when a handler returns `Failed()` (including the resulting FIFO group-skip log) use the category `AWS.Messaging.Services.DefaultMessageManager.FailedStatus`. You can filter that category if your handlers already log these failures, leaving exceptions that escape the handlers in the existing `AWS.Messaging.Services.DefaultMessageManager` category. For example, in `appsettings.json`:
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "AWS.Messaging.Services.DefaultMessageManager.FailedStatus": "None"
+    }
+  }
+}
+```
+
+This changes logging only, not message retry, deletion or FIFO group ordering.
+
 ## Subscriber Middleware
 
 You can add middleware to the subscriber message processing pipeline. Middleware executes in the order it is registered, wrapping around the message handler. This is useful for cross-cutting concerns such as logging, metrics, message enrichment, or custom retry logic.

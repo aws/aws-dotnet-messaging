@@ -41,11 +41,13 @@ internal class DefaultMessageManagerFactory : IMessageManagerFactory
     /// <inheritdoc/>
     public IMessageManager CreateMessageManager(ISQSMessageCommunication sqsMessageCommunication, MessageManagerConfiguration configuration)
     {
+        var loggerFactory = _serviceProvider.GetRequiredService<ILoggerFactory>();
         var manager = new DefaultMessageManager(
                 sqsMessageCommunication,
                 _serviceProvider.GetRequiredService<IHandlerInvoker>(),
-                _serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<DefaultMessageManager>(),
-                configuration
+                loggerFactory.CreateLogger<DefaultMessageManager>(),
+                configuration,
+                loggerFactory.CreateLogger(DefaultMessageManager.FailedStatusLogCategory)
             );
 
         return manager;
