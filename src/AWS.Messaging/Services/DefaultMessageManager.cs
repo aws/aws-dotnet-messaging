@@ -14,7 +14,9 @@ public class DefaultMessageManager : IMessageManager
 {
     private readonly ISQSMessageCommunication _sqsMessageCommunication;
     private readonly IHandlerInvoker _handlerInvoker;
+    internal const string FailedStatusLogCategory = "AWS.Messaging.Services.DefaultMessageManager.FailedStatus";
     private readonly ILogger<DefaultMessageManager> _logger;
+    private readonly ILogger _failedStatusLogger;
     private readonly MessageManagerConfiguration _configuration;
 
     private int _activeMessageCount;
@@ -32,10 +34,16 @@ public class DefaultMessageManager : IMessageManager
     /// <param name="logger">Logger for debugging information</param>
     /// <param name="configuration">The configuration for the message manager</param>
     public DefaultMessageManager(ISQSMessageCommunication sqsMessageCommunication, IHandlerInvoker handlerInvoker, ILogger<DefaultMessageManager> logger, MessageManagerConfiguration configuration)
+        : this(sqsMessageCommunication, handlerInvoker, logger, configuration, logger)
+    {
+    }
+
+    internal DefaultMessageManager(ISQSMessageCommunication sqsMessageCommunication, IHandlerInvoker handlerInvoker, ILogger<DefaultMessageManager> logger, MessageManagerConfiguration configuration, ILogger failedStatusLogger)
     {
         _sqsMessageCommunication = sqsMessageCommunication;
         _handlerInvoker = handlerInvoker;
         _logger = logger;
+        _failedStatusLogger = failedStatusLogger;
         _configuration = configuration;
     }
 
@@ -126,8 +134,8 @@ public class DefaultMessageManager : IMessageManager
             {
                 var message = messageGroup[i];
 
-                var isSuccessful = await InvokeHandler(message.Envelope, message.Mapping, token);
-                if (!isSuccessful)
+                var outcome = await InvokeHandler(message.Envelope, message.Mapping, token);
+                if (outcome != HandlerOutcome.Success)
                 {
                     // If the handler invocation fails for any message, report failure for the rest in the group so they are reported back to Lambda
                     // as not failure that should be retried. Otherwise Lambda will think the messages were successfully processed and delete the messages.
@@ -136,7 +144,8 @@ public class DefaultMessageManager : IMessageManager
                         await _sqsMessageCommunication.ReportMessageFailureAsync(messageGroup[unprocessedIndex].Envelope, token);
                         _inFlightMessageMetadata.Remove(messageGroup[unprocessedIndex].Envelope, out _);
                     }
-                    _logger.LogError("Handler invocation failed for a message belonging to message group '{GroupdId}' having message ID '{MessageID}'. Skipping processing of {Remaining} messages from the same group.", groupId, message.Envelope.Id, remaining);
+                    var groupFailureLogger = outcome == HandlerOutcome.ReturnedFailure ? _failedStatusLogger : _logger;
+                    groupFailureLogger.LogError("Handler invocation failed for a message belonging to message group '{GroupdId}' having message ID '{MessageID}'. Skipping processing of {Remaining} messages from the same group.", groupId, message.Envelope.Id, remaining);
                     break;
                 }
                 remaining -= 1;
@@ -164,9 +173,11 @@ public class DefaultMessageManager : IMessageManager
             StartMessageVisibilityExtensionTaskIfNotRunning(token);
     }
 
-    private async Task<bool> InvokeHandler(MessageEnvelope messageEnvelope, SubscriberMapping subscriberMapping, CancellationToken cancelToken)
+    private enum HandlerOutcome { Success, ReturnedFailure, Unsuccessful }
+
+    private async Task<HandlerOutcome> InvokeHandler(MessageEnvelope messageEnvelope, SubscriberMapping subscriberMapping, CancellationToken cancelToken)
     {
-        var isSuccessful = false;
+        var outcome = HandlerOutcome.Unsuccessful;
         var handlerTask = _handlerInvoker.InvokeAsync(messageEnvelope, subscriberMapping, cancelToken);
         try
         {
@@ -193,12 +204,13 @@ public class DefaultMessageManager : IMessageManager
             {
                 // Delete the message from the queue if it was processed successfully
                 await _sqsMessageCommunication.DeleteMessagesAsync(new MessageEnvelope[] { messageEnvelope });
-                isSuccessful = true;
+                outcome = HandlerOutcome.Success;
             }
             else // the handler still finished, but returned MessageProcessStatus.Failed
             {
-                _logger.LogError("Message handling completed unsuccessfully for message ID {MessageId}", messageEnvelope.Id);
+                _failedStatusLogger.LogError("Message handling completed unsuccessfully for message ID {MessageId}", messageEnvelope.Id);
                 await _sqsMessageCommunication.ReportMessageFailureAsync(messageEnvelope);
+                outcome = HandlerOutcome.ReturnedFailure;
             }
         }
         else if (handlerTask.IsFaulted)
@@ -207,7 +219,7 @@ public class DefaultMessageManager : IMessageManager
             await _sqsMessageCommunication.ReportMessageFailureAsync(messageEnvelope);
         }
 
-        return isSuccessful;
+        return outcome;
     }
 
     /// <summary>
