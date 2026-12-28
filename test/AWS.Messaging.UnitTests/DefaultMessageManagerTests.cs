@@ -16,6 +16,7 @@ using AWS.Messaging.Tests.Common.Models;
 using AWS.Messaging.UnitTests.MessageHandlers;
 using AWS.Messaging.UnitTests.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -442,6 +443,125 @@ namespace AWS.Messaging.UnitTests
             mockSQSMessageCommunication.Verify(x =>
                 x.ReportMessageFailureAsync(message2, It.IsAny<CancellationToken>()),
                 Times.Once);
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, false, true)]
+        [InlineData(false, true, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, false)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, false)]
+        [InlineData(true, true, true)]
+        public async Task DefaultMessageManager_SeparatesReturnedFailureLogs(
+            bool useGroup, bool handlerThrows, bool suppressFailedStatus)
+        {
+            const string managerCategory = "AWS.Messaging.Services.DefaultMessageManager";
+            const string failedStatusCategory = managerCategory + ".FailedStatus";
+            var logs = new CollectingLoggerProvider();
+            using var loggerFactory = LoggerFactory.Create(builder =>
+            {
+                builder.AddProvider(logs).SetMinimumLevel(LogLevel.Error);
+                if (suppressFailedStatus)
+                    builder.AddFilter(failedStatusCategory, LogLevel.None);
+            });
+
+            var mockSQSMessageCommunication = CreateMockSQSMessageCommunication();
+            var mockHandlerInvoker = CreateMockHandlerInvoker(MessageProcessStatus.Failed());
+            if (handlerThrows)
+            {
+                mockHandlerInvoker.Setup(x => x.InvokeAsync(
+                    It.IsAny<MessageEnvelope>(), It.IsAny<SubscriberMapping>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new InvalidOperationException("Handler threw"));
+            }
+
+            using var serviceProvider = new ServiceCollection()
+                .AddSingleton<IHandlerInvoker>(mockHandlerInvoker.Object)
+                .AddSingleton<ILoggerFactory>(loggerFactory)
+                .BuildServiceProvider();
+            var manager = new DefaultMessageManagerFactory(serviceProvider).CreateMessageManager(
+                mockSQSMessageCommunication.Object,
+                new MessageManagerConfiguration { SupportExtendingVisibilityTimeout = false });
+
+            var first = new MessageEnvelope<ChatMessage> { Id = "1" };
+            var second = new MessageEnvelope<ChatMessage> { Id = "2" };
+            var mapping = SubscriberMapping.Create<ChatMessageHandler, ChatMessage>();
+
+            if (useGroup)
+            {
+                await manager.ProcessMessageGroupAsync(new List<ConvertToEnvelopeResult>
+                {
+                    new(first, mapping),
+                    new(second, mapping),
+                }, "group1");
+            }
+            else
+                await manager.ProcessMessageAsync(first, mapping);
+
+            mockHandlerInvoker.VerifyInvokeAsyncWasCalledWith(first, mapping, Times.Once());
+            mockHandlerInvoker.VerifyInvokeAsyncWasCalledWith(second, mapping, Times.Never());
+            mockSQSMessageCommunication.VerifyReportMessageFailureAsync(first, Times.Once());
+            mockSQSMessageCommunication.VerifyReportMessageFailureAsync(second, useGroup ? Times.Once() : Times.Never());
+            mockSQSMessageCommunication.Verify(x =>
+                x.DeleteMessagesAsync(It.IsAny<IEnumerable<MessageEnvelope>>(), It.IsAny<CancellationToken>()),
+                Times.Never());
+            Assert.Equal(0, manager.ActiveMessageCount);
+
+            if (handlerThrows)
+            {
+                Assert.Equal(useGroup ? 3 : 2, logs.Records.Count);
+                Assert.All(logs.Records, log => Assert.Equal(managerCategory, log.Category));
+                Assert.Contains(logs.Records, log => log.Exception is InvalidOperationException);
+                if (useGroup)
+                    Assert.Contains(logs.Records, log => log.Message.Contains("Skipping processing"));
+            }
+            else if (suppressFailedStatus)
+                Assert.Empty(logs.Records);
+            else
+            {
+                Assert.Equal(useGroup ? 2 : 1, logs.Records.Count);
+                Assert.All(logs.Records, log =>
+                {
+                    Assert.Equal(failedStatusCategory, log.Category);
+                    Assert.Null(log.Exception);
+                });
+                Assert.Contains(logs.Records, log => log.Message.Contains("Message handling completed unsuccessfully"));
+                if (useGroup)
+                    Assert.Contains(logs.Records, log => log.Message.Contains("Skipping processing"));
+            }
+        }
+
+        private sealed class CollectingLoggerProvider : ILoggerProvider
+        {
+            public List<(string Category, string Message, Exception? Exception)> Records { get; } = new();
+
+            public ILogger CreateLogger(string categoryName) => new CollectingLogger(categoryName, Records);
+
+            public void Dispose() { }
+
+            private sealed class CollectingLogger : ILogger
+            {
+                private readonly string _category;
+                private readonly List<(string Category, string Message, Exception? Exception)> _records;
+
+                public CollectingLogger(string category, List<(string Category, string Message, Exception? Exception)> records)
+                {
+                    _category = category;
+                    _records = records;
+                }
+
+                public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+                public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Error;
+
+                public void Log<TState>(
+                    LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+                {
+                    if (IsEnabled(logLevel))
+                        _records.Add((_category, formatter(state, exception), exception));
+                }
+            }
         }
 
         private MessageEnvelope<TransactionInfo> CreateTransactionEnvelope(string id, string userId, bool shouldFail)
